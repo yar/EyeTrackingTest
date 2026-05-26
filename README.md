@@ -7,6 +7,20 @@ The app renders a low-contrast grey dot field in the headset and a single marker
 - Green marker: OpenXR eye gaze pose is active.
 - Amber marker: eye gaze is unavailable or inactive, so the app falls back to head direction.
 
+## Download and Run
+
+Download the newest Windows zip from the [latest release](https://github.com/yar/EyeTrackingTest/releases/latest), then unzip the file.
+
+You can run `EyeTrackingTest.exe` directly from the unzipped folder. Alternatively, run it from PowerShell or cmd; in that case the console output will stay visible.
+
+The most important line in the console output is:
+
+```text
+Eye gaze interaction support: yes
+```
+
+If that line says `no`, the current OpenXR runtime/headset setup is not exposing `XR_EXT_eye_gaze_interaction`.
+
 ## Build
 
 This repo uses `mise` for CMake and Ninja, and Visual Studio's command-line compiler environment for MSVC.
