@@ -494,13 +494,15 @@ private:
     size_t m_maxInstances = 0;
 };
 
-struct SwapchainView {
+struct StereoSwapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
     int32_t width = 0;
     int32_t height = 0;
+    uint32_t arraySize = 0;
+    uint32_t sampleCount = 1;
     std::vector<XrSwapchainImageD3D11KHR> images;
-    std::vector<ComPtr<ID3D11RenderTargetView>> renderTargetViews;
-    ComPtr<ID3D11DepthStencilView> depthStencilView;
+    std::vector<std::vector<ComPtr<ID3D11RenderTargetView>>> renderTargetViews;
+    std::vector<ComPtr<ID3D11DepthStencilView>> depthStencilViews;
 };
 
 class EyeGazeApp {
@@ -785,52 +787,78 @@ private:
         std::cout << "Selected swapchain format: "
                   << DxgiFormatName(static_cast<DXGI_FORMAT>(colorFormat))
                   << " (" << colorFormat << ")\n";
-        m_swapchains.resize(m_viewConfigs.size());
+        if (m_viewConfigs.empty()) {
+            throw std::runtime_error("The OpenXR runtime returned no view configuration views.");
+        }
+
+        m_colorSwapchain.width = 0;
+        m_colorSwapchain.height = 0;
+        m_colorSwapchain.arraySize = static_cast<uint32_t>(m_viewConfigs.size());
+        m_colorSwapchain.sampleCount = m_viewConfigs[0].recommendedSwapchainSampleCount;
 
         for (size_t i = 0; i < m_viewConfigs.size(); ++i) {
             const XrViewConfigurationView& viewConfig = m_viewConfigs[i];
-            SwapchainView& swapchain = m_swapchains[i];
-            swapchain.width = static_cast<int32_t>(viewConfig.recommendedImageRectWidth);
-            swapchain.height = static_cast<int32_t>(viewConfig.recommendedImageRectHeight);
-
-            XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-            createInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-            createInfo.format = colorFormat;
-            createInfo.sampleCount = viewConfig.recommendedSwapchainSampleCount;
-            createInfo.width = viewConfig.recommendedImageRectWidth;
-            createInfo.height = viewConfig.recommendedImageRectHeight;
-            createInfo.faceCount = 1;
-            createInfo.arraySize = 1;
-            createInfo.mipCount = 1;
-
-            CheckXr(m_instance, xrCreateSwapchain(m_session, &createInfo, &swapchain.handle), "xrCreateSwapchain");
-
-            uint32_t imageCount = 0;
-            CheckXr(m_instance,
-                    xrEnumerateSwapchainImages(swapchain.handle, 0, &imageCount, nullptr),
-                    "xrEnumerateSwapchainImages(count)");
-            swapchain.images.resize(imageCount);
-            for (XrSwapchainImageD3D11KHR& image : swapchain.images) {
-                image.type = XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
-            }
-            CheckXr(m_instance,
-                    xrEnumerateSwapchainImages(
-                        swapchain.handle,
-                        imageCount,
-                        &imageCount,
-                        reinterpret_cast<XrSwapchainImageBaseHeader*>(swapchain.images.data())),
-                    "xrEnumerateSwapchainImages");
-
-            swapchain.renderTargetViews.resize(imageCount);
-            for (uint32_t imageIndex = 0; imageIndex < imageCount; ++imageIndex) {
-                CreateRenderTargetView(
-                    swapchain.images[imageIndex].texture,
-                    static_cast<DXGI_FORMAT>(colorFormat),
-                    swapchain.renderTargetViews[imageIndex].GetAddressOf());
-            }
-
-            CreateDepthStencilForSwapchain(swapchain, viewConfig.recommendedSwapchainSampleCount);
+            m_colorSwapchain.width =
+                std::max(m_colorSwapchain.width, static_cast<int32_t>(viewConfig.recommendedImageRectWidth));
+            m_colorSwapchain.height =
+                std::max(m_colorSwapchain.height, static_cast<int32_t>(viewConfig.recommendedImageRectHeight));
+            m_colorSwapchain.sampleCount =
+                std::min(m_colorSwapchain.sampleCount, viewConfig.recommendedSwapchainSampleCount);
         }
+
+        XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        createInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        createInfo.format = colorFormat;
+        createInfo.sampleCount = m_colorSwapchain.sampleCount;
+        createInfo.width = static_cast<uint32_t>(m_colorSwapchain.width);
+        createInfo.height = static_cast<uint32_t>(m_colorSwapchain.height);
+        createInfo.faceCount = 1;
+        createInfo.arraySize = m_colorSwapchain.arraySize;
+        createInfo.mipCount = 1;
+
+        CheckXr(m_instance, xrCreateSwapchain(m_session, &createInfo, &m_colorSwapchain.handle), "xrCreateSwapchain");
+
+        uint32_t imageCount = 0;
+        CheckXr(m_instance,
+                xrEnumerateSwapchainImages(m_colorSwapchain.handle, 0, &imageCount, nullptr),
+                "xrEnumerateSwapchainImages(count)");
+        m_colorSwapchain.images.resize(imageCount);
+        for (XrSwapchainImageD3D11KHR& image : m_colorSwapchain.images) {
+            image.type = XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+        }
+        CheckXr(m_instance,
+                xrEnumerateSwapchainImages(
+                    m_colorSwapchain.handle,
+                    imageCount,
+                    &imageCount,
+                    reinterpret_cast<XrSwapchainImageBaseHeader*>(m_colorSwapchain.images.data())),
+                "xrEnumerateSwapchainImages");
+
+        std::cout << "Stereo swapchain: "
+                  << m_colorSwapchain.width << "x" << m_colorSwapchain.height
+                  << " slices=" << m_colorSwapchain.arraySize
+                  << " images=" << imageCount
+                  << " samples=" << m_colorSwapchain.sampleCount << "\n";
+
+        m_colorSwapchain.renderTargetViews.resize(imageCount);
+        for (uint32_t imageIndex = 0; imageIndex < imageCount; ++imageIndex) {
+            D3D11_TEXTURE2D_DESC textureDesc{};
+            m_colorSwapchain.images[imageIndex].texture->GetDesc(&textureDesc);
+            if (textureDesc.ArraySize < m_colorSwapchain.arraySize) {
+                throw std::runtime_error("OpenXR runtime returned a swapchain texture with fewer array slices than requested.");
+            }
+
+            m_colorSwapchain.renderTargetViews[imageIndex].resize(m_colorSwapchain.arraySize);
+            for (uint32_t slice = 0; slice < m_colorSwapchain.arraySize; ++slice) {
+                CreateRenderTargetView(
+                    m_colorSwapchain.images[imageIndex].texture,
+                    static_cast<DXGI_FORMAT>(colorFormat),
+                    slice,
+                    m_colorSwapchain.renderTargetViews[imageIndex][slice].GetAddressOf());
+            }
+        }
+
+        CreateDepthStencilForSwapchain(m_colorSwapchain);
     }
 
     int64_t SelectColorFormat(const std::vector<int64_t>& formats) const {
@@ -859,6 +887,7 @@ private:
     void CreateRenderTargetView(
         ID3D11Texture2D* texture,
         DXGI_FORMAT requestedFormat,
+        uint32_t arraySlice,
         ID3D11RenderTargetView** renderTargetView) {
 
         D3D11_TEXTURE2D_DESC textureDesc{};
@@ -870,8 +899,8 @@ private:
         if (textureDesc.SampleDesc.Count > 1) {
             if (textureDesc.ArraySize > 1) {
                 viewDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY;
-                viewDesc.Texture2DMSArray.FirstArraySlice = 0;
-                viewDesc.Texture2DMSArray.ArraySize = textureDesc.ArraySize;
+                viewDesc.Texture2DMSArray.FirstArraySlice = arraySlice;
+                viewDesc.Texture2DMSArray.ArraySize = 1;
             } else {
                 viewDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
             }
@@ -879,8 +908,8 @@ private:
             if (textureDesc.ArraySize > 1) {
                 viewDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
                 viewDesc.Texture2DArray.MipSlice = 0;
-                viewDesc.Texture2DArray.FirstArraySlice = 0;
-                viewDesc.Texture2DArray.ArraySize = textureDesc.ArraySize;
+                viewDesc.Texture2DArray.FirstArraySlice = arraySlice;
+                viewDesc.Texture2DArray.ArraySize = 1;
             } else {
                 viewDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
                 viewDesc.Texture2D.MipSlice = 0;
@@ -897,6 +926,7 @@ private:
                     << " (" << requestedFormat << ")"
                     << " viewFormat=" << DxgiFormatName(viewDesc.Format)
                     << " (" << viewDesc.Format << ")"
+                    << " arraySlice=" << arraySlice
                     << " size=" << textureDesc.Width << "x" << textureDesc.Height
                     << " arraySize=" << textureDesc.ArraySize
                     << " samples=" << textureDesc.SampleDesc.Count
@@ -905,14 +935,14 @@ private:
         }
     }
 
-    void CreateDepthStencilForSwapchain(SwapchainView& swapchain, uint32_t sampleCount) {
+    void CreateDepthStencilForSwapchain(StereoSwapchain& swapchain) {
         D3D11_TEXTURE2D_DESC depthDesc{};
         depthDesc.Width = static_cast<UINT>(swapchain.width);
         depthDesc.Height = static_cast<UINT>(swapchain.height);
         depthDesc.MipLevels = 1;
-        depthDesc.ArraySize = 1;
+        depthDesc.ArraySize = swapchain.arraySize;
         depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-        depthDesc.SampleDesc.Count = sampleCount;
+        depthDesc.SampleDesc.Count = swapchain.sampleCount;
         depthDesc.SampleDesc.Quality = 0;
         depthDesc.Usage = D3D11_USAGE_DEFAULT;
         depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
@@ -920,8 +950,27 @@ private:
         ComPtr<ID3D11Texture2D> depthTexture;
         ThrowIfFailed(m_device->CreateTexture2D(&depthDesc, nullptr, depthTexture.GetAddressOf()),
                       "ID3D11Device::CreateTexture2D(depth)");
-        ThrowIfFailed(m_device->CreateDepthStencilView(depthTexture.Get(), nullptr, swapchain.depthStencilView.GetAddressOf()),
-                      "ID3D11Device::CreateDepthStencilView");
+
+        swapchain.depthStencilViews.resize(swapchain.arraySize);
+        for (uint32_t slice = 0; slice < swapchain.arraySize; ++slice) {
+            D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc{};
+            viewDesc.Format = depthDesc.Format;
+            if (swapchain.sampleCount > 1) {
+                viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY;
+                viewDesc.Texture2DMSArray.FirstArraySlice = slice;
+                viewDesc.Texture2DMSArray.ArraySize = 1;
+            } else {
+                viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+                viewDesc.Texture2DArray.MipSlice = 0;
+                viewDesc.Texture2DArray.FirstArraySlice = slice;
+                viewDesc.Texture2DArray.ArraySize = 1;
+            }
+            ThrowIfFailed(m_device->CreateDepthStencilView(
+                              depthTexture.Get(),
+                              &viewDesc,
+                              swapchain.depthStencilViews[slice].GetAddressOf()),
+                          "ID3D11Device::CreateDepthStencilView");
+        }
     }
 
     void PollEvents() {
@@ -1012,9 +1061,7 @@ private:
                 (viewState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) != 0) {
                 UpdateGazeMarker(frameState.predictedDisplayTime, m_views[0].pose);
 
-                for (uint32_t i = 0; i < viewCount; ++i) {
-                    RenderSwapchainView(i, projectionViews[i]);
-                }
+                RenderSwapchainViews(viewCount, projectionViews);
 
                 projectionLayer.space = m_appSpace;
                 projectionLayer.viewCount = static_cast<uint32_t>(projectionViews.size());
@@ -1092,45 +1139,46 @@ private:
         }
     }
 
-    void RenderSwapchainView(uint32_t viewIndex, XrCompositionLayerProjectionView& projectionView) {
-        SwapchainView& swapchain = m_swapchains[viewIndex];
-
+    void RenderSwapchainViews(
+        uint32_t viewCount,
+        std::vector<XrCompositionLayerProjectionView>& projectionViews) {
         uint32_t imageIndex = 0;
         XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        CheckXr(m_instance, xrAcquireSwapchainImage(swapchain.handle, &acquireInfo, &imageIndex),
+        CheckXr(m_instance, xrAcquireSwapchainImage(m_colorSwapchain.handle, &acquireInfo, &imageIndex),
                 "xrAcquireSwapchainImage");
 
         XrSwapchainImageWaitInfo waitInfo{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         waitInfo.timeout = XR_INFINITE_DURATION;
-        CheckXr(m_instance, xrWaitSwapchainImage(swapchain.handle, &waitInfo), "xrWaitSwapchainImage");
+        CheckXr(m_instance, xrWaitSwapchainImage(m_colorSwapchain.handle, &waitInfo), "xrWaitSwapchainImage");
 
-        m_renderer.RenderView(
-            swapchain.renderTargetViews[imageIndex].Get(),
-            swapchain.depthStencilView.Get(),
-            static_cast<uint32_t>(swapchain.width),
-            static_cast<uint32_t>(swapchain.height),
-            m_views[viewIndex].pose,
-            m_views[viewIndex].fov,
-            m_dots,
-            &m_gazeMarker);
+        for (uint32_t viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+            m_renderer.RenderView(
+                m_colorSwapchain.renderTargetViews[imageIndex][viewIndex].Get(),
+                m_colorSwapchain.depthStencilViews[viewIndex].Get(),
+                static_cast<uint32_t>(m_colorSwapchain.width),
+                static_cast<uint32_t>(m_colorSwapchain.height),
+                m_views[viewIndex].pose,
+                m_views[viewIndex].fov,
+                m_dots,
+                &m_gazeMarker);
+
+            XrCompositionLayerProjectionView& projectionView = projectionViews[viewIndex];
+            projectionView.pose = m_views[viewIndex].pose;
+            projectionView.fov = m_views[viewIndex].fov;
+            projectionView.subImage.swapchain = m_colorSwapchain.handle;
+            projectionView.subImage.imageRect.offset = {0, 0};
+            projectionView.subImage.imageRect.extent = {m_colorSwapchain.width, m_colorSwapchain.height};
+            projectionView.subImage.imageArrayIndex = viewIndex;
+        }
 
         XrSwapchainImageReleaseInfo releaseInfo{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        CheckXr(m_instance, xrReleaseSwapchainImage(swapchain.handle, &releaseInfo), "xrReleaseSwapchainImage");
-
-        projectionView.pose = m_views[viewIndex].pose;
-        projectionView.fov = m_views[viewIndex].fov;
-        projectionView.subImage.swapchain = swapchain.handle;
-        projectionView.subImage.imageRect.offset = {0, 0};
-        projectionView.subImage.imageRect.extent = {swapchain.width, swapchain.height};
-        projectionView.subImage.imageArrayIndex = 0;
+        CheckXr(m_instance, xrReleaseSwapchainImage(m_colorSwapchain.handle, &releaseInfo), "xrReleaseSwapchainImage");
     }
 
     void Cleanup() {
-        for (SwapchainView& swapchain : m_swapchains) {
-            if (swapchain.handle != XR_NULL_HANDLE) {
-                xrDestroySwapchain(swapchain.handle);
-                swapchain.handle = XR_NULL_HANDLE;
-            }
+        if (m_colorSwapchain.handle != XR_NULL_HANDLE) {
+            xrDestroySwapchain(m_colorSwapchain.handle);
+            m_colorSwapchain.handle = XR_NULL_HANDLE;
         }
         if (m_eyeSpace != XR_NULL_HANDLE) {
             xrDestroySpace(m_eyeSpace);
@@ -1179,7 +1227,7 @@ private:
 
     std::vector<XrViewConfigurationView> m_viewConfigs;
     std::vector<XrView> m_views;
-    std::vector<SwapchainView> m_swapchains;
+    StereoSwapchain m_colorSwapchain;
     std::vector<DotInstance> m_dots;
     DotInstance m_gazeMarker{};
 
@@ -1190,6 +1238,7 @@ private:
 
 int main() {
     try {
+        std::cout << std::unitbuf;
         EyeGazeApp app;
         app.Run();
         return 0;
