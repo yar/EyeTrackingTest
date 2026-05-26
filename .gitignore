@@ -1,0 +1,24 @@
+# Build outputs
+/build*/
+/out/
+/bin/
+/obj/
+
+# CMake in-source build files
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/build.ninja
+/Testing/
+
+# Visual Studio user state
+/.vs/
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
