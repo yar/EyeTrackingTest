@@ -565,7 +565,7 @@ private:
         createInfo.applicationInfo.applicationVersion = 1;
         strcpy_s(createInfo.applicationInfo.engineName, "NativeOpenXR");
         createInfo.applicationInfo.engineVersion = 1;
-        createInfo.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
+        createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
         createInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
         createInfo.enabledExtensionNames = enabledExtensions.data();
 

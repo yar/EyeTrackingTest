@@ -33,4 +33,4 @@ You do not need the Visual Studio CMake component because CMake and Ninja are in
 
 ## Runtime Notes
 
-Use an OpenXR runtime that supports D3D11 and, for the green marker, `XR_EXT_eye_gaze_interaction`. Also make sure eye tracking is enabled and calibrated in the headset/runtime settings.
+Use an OpenXR 1.0+ runtime that supports D3D11 and, for the green marker, `XR_EXT_eye_gaze_interaction`. Also make sure eye tracking is enabled and calibrated in the headset/runtime settings.
